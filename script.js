@@ -1,43 +1,113 @@
 (() => {
+  const SUPPORTED = ["zh", "en", "fr", "it", "es", "de", "ru", "ja", "ko"];
   const root = document.documentElement;
-  const params = new URLSearchParams(window.location.search);
-  const requested = params.get("lang");
-  const browserLanguage = navigator.language || "en";
-  const initialLanguage = requested === "zh" || requested === "en"
-    ? requested
-    : browserLanguage.toLowerCase().startsWith("zh") ? "zh" : "en";
+
+  function normalizeLang(raw) {
+    if (!raw) return null;
+    const s = String(raw).trim().toLowerCase();
+    if (SUPPORTED.includes(s)) return s;
+    if (s.startsWith("zh")) return "zh";
+    if (s.startsWith("fr")) return "fr";
+    if (s.startsWith("it")) return "it";
+    if (s.startsWith("es")) return "es";
+    if (s.startsWith("de")) return "de";
+    if (s.startsWith("ru")) return "ru";
+    if (s.startsWith("ja")) return "ja";
+    if (s.startsWith("ko")) return "ko";
+    if (s.startsWith("en")) return "en";
+    return null;
+  }
+
+  function resolveInitial() {
+    const params = new URLSearchParams(window.location.search);
+    const fromQuery = normalizeLang(params.get("lang"));
+    if (fromQuery) return fromQuery;
+    try {
+      const saved = normalizeLang(localStorage.getItem("celvion_stack_lang"));
+      if (saved) return saved;
+    } catch (_) {}
+    return normalizeLang(navigator.language || "en") || "en";
+  }
+
+  const originals = new WeakMap();
+  function captureOriginals() {
+    document.querySelectorAll("[data-i18n], [data-i18n-html]").forEach((el) => {
+      if (!originals.has(el)) {
+        originals.set(el, el.hasAttribute("data-i18n-html") ? el.innerHTML : el.textContent);
+      }
+    });
+  }
 
   function setLanguage(language, updateAddress = false) {
-    const next = language === "zh" ? "zh" : "en";
-    root.dataset.language = next;
-    root.lang = next === "zh" ? "zh-Hans" : "en";
+    captureOriginals();
+    const active = normalizeLang(language) || "en";
+    const blockMode = active === "zh" ? "zh" : "en";
+    root.dataset.language = blockMode;
+    root.dataset.uiLanguage = active;
+    root.lang = active === "zh" ? "zh-Hans" : active;
 
-    document.querySelectorAll("[data-language-toggle]").forEach((button) => {
-      button.textContent = next === "zh" ? "EN" : "中文";
-      button.setAttribute("aria-label", next === "zh" ? "Switch to English" : "切换到简体中文");
+    try {
+      localStorage.setItem("celvion_stack_lang", active);
+    } catch (_) {}
+
+    document.querySelectorAll("[data-language-select]").forEach((sel) => {
+      if (sel.value !== active) sel.value = active;
     });
 
+    const dict = (window.CELVION_STACK_I18N && window.CELVION_STACK_I18N[active]) || null;
+    document.querySelectorAll("[data-i18n], [data-i18n-html]").forEach((el) => {
+      const isHtml = el.hasAttribute("data-i18n-html");
+      const key = el.getAttribute(isHtml ? "data-i18n-html" : "data-i18n");
+      if (active === "en" || active === "zh") {
+        const orig = originals.get(el);
+        if (orig !== undefined) {
+          if (isHtml) el.innerHTML = orig;
+          else el.textContent = orig;
+        }
+      } else if (dict && dict[key] !== undefined) {
+        if (isHtml) el.innerHTML = dict[key];
+        else el.textContent = dict[key];
+      }
+    });
+
+    // Show reference notice on legal / support subpages when non-en/zh is selected
+    const pageHero = document.querySelector(".page-hero .container");
+    if (pageHero) {
+      let notice = document.getElementById("i18n-doc-notice");
+      if (!notice) {
+        notice = document.createElement("p");
+        notice.id = "i18n-doc-notice";
+        notice.className = "i18n-doc-notice";
+        pageHero.appendChild(notice);
+      }
+      if (dict && dict["doc.notice"]) {
+        notice.textContent = dict["doc.notice"];
+        notice.style.display = "block";
+      } else {
+        notice.style.display = "none";
+      }
+    }
+
     document.querySelectorAll("a[data-preserve-language]").forEach((link) => {
-      const rawHref = link.getAttribute("href");
+      const rawHref = link.getAttribute("data-base-href") || link.getAttribute("href");
       if (!rawHref || rawHref.startsWith("#") || rawHref.startsWith("mailto:") || rawHref.startsWith("http")) return;
+      link.setAttribute("data-base-href", rawHref);
       const url = new URL(rawHref, window.location.href);
-      url.searchParams.set("lang", next);
+      url.searchParams.set("lang", active);
       link.href = `${url.pathname.split("/").pop() || "index.html"}${url.search}${url.hash}`;
     });
 
-    if (updateAddress) {
+    if (updateAddress && window.history && window.history.replaceState) {
       const url = new URL(window.location.href);
-      url.searchParams.set("lang", next);
+      url.searchParams.set("lang", active);
       window.history.replaceState({}, "", url);
     }
   }
 
-  setLanguage(initialLanguage);
+  setLanguage(resolveInitial(), false);
 
-  document.querySelectorAll("[data-language-toggle]").forEach((button) => {
-    button.addEventListener("click", () => {
-      setLanguage(root.dataset.language === "zh" ? "en" : "zh", true);
-    });
+  document.querySelectorAll("[data-language-select]").forEach((sel) => {
+    sel.addEventListener("change", () => setLanguage(sel.value, true));
   });
 
   const header = document.querySelector(".site-header");
